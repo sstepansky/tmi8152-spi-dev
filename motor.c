@@ -681,7 +681,7 @@ static u8 speed_value_to_reg(int speed_value)
  */
 static void motor_stop(void)
 {
-	int x_pos, y_pos;
+	int x_pos = 0, y_pos = 0;
 
 	pr_debug("Stopping motors\n");
 
@@ -693,8 +693,12 @@ static void motor_stop(void)
 	tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80, 0x00);
 	mutex_unlock(&tmi8152_spi_lock);
 
-	/* Read current chip position */
-	motor_read_position(&x_pos, &y_pos);
+	/*
+	 * The chip counts the current move's steps; a finished move's count
+	 * stays until the next move, after x_pos/y_pos took its target.
+	 */
+	if (motor.running)
+		motor_read_position(&x_pos, &y_pos);
 
 	/* Update position based on actual chip movement */
 	motor.x_pos += x_pos;
