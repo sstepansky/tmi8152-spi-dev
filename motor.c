@@ -343,7 +343,8 @@ static void motor_read_position(int *x_pos, int *y_pos)
 	} else {
 		steps = -(TMI8152_MAX_POS - raw_value) * TMI8152_POS_SCALE;
 	}
-	*x_pos = steps;
+	/* An inverted axis is driven the other way: see motor_move_steps() */
+	*x_pos = invert_x ? -steps : steps;
 
 	pr_debug("X-axis (ch%d): raw=0x%03X, steps=%d\n", motor.x_ch, raw_value, steps);
 
@@ -368,7 +369,7 @@ static void motor_read_position(int *x_pos, int *y_pos)
 	} else {
 		steps = -(TMI8152_MAX_POS - raw_value) * TMI8152_POS_SCALE;
 	}
-	*y_pos = steps;
+	*y_pos = invert_y ? -steps : steps;
 
 	pr_debug("Y-axis (ch%d): raw=0x%03X, steps=%d\n", motor.y_ch, raw_value, steps);
 
