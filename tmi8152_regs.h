@@ -31,7 +31,7 @@
 #define TMI8152_CH1_SPEED           0x06  /* Speed control register */
 #define TMI8152_CH1_POS_L           0x08  /* Position low byte */
 #define TMI8152_CH1_POS_H           0x09  /* Position high byte */
-#define TMI8152_CH1_PWR             0x0A  /* Power mode register */
+#define TMI8152_CH1_PHSET           0x0A  /* Phase-set register (manual SPWM) */
 #define TMI8152_CH1_TGT_L           0x0B  /* Target position low byte */
 #define TMI8152_CH1_TGT_H           0x0C  /* Target position high byte */
 #define TMI8152_CH1_STAT            0x0D  /* Status register */
@@ -47,7 +47,7 @@
 #define TMI8152_CH2_SPEED           0x16  /* Speed control register */
 #define TMI8152_CH2_POS_L           0x18  /* Position low byte */
 #define TMI8152_CH2_POS_H           0x19  /* Position high byte */
-#define TMI8152_CH2_PWR             0x1A  /* Power mode register */
+#define TMI8152_CH2_PHSET           0x1A  /* Phase-set register (manual SPWM) */
 #define TMI8152_CH2_TGT_L           0x1B  /* Target position low byte */
 #define TMI8152_CH2_TGT_H           0x1C  /* Target position high byte */
 #define TMI8152_CH2_STAT            0x1D  /* Status register */
@@ -81,7 +81,12 @@
  */
 #define TMI8152_MODE_POS            0x02  /* Position control mode - stops at target */
 #define TMI8152_MODE_CONT           0x03  /* Continuous rotation mode */
-#define TMI8152_MODE_HITORQ         0x07  /* High torque mode (unstable) */
+/*
+ * Manual SPWM: micro-steps to the target count at the step division in the
+ * direction register's upper nibble. Ingenic's sample driver (sample_motor4)
+ * and the stock Tapo C210 driver move in this mode.
+ */
+#define TMI8152_MODE_SPWM           0x07
 
 /*
  * Motor Start Bit
@@ -91,12 +96,14 @@
 #define TMI8152_START               0x80
 
 /*
- * Power Modes
- * Written to PWR registers (0x0A, 0x1A)
+ * Speed register in manual SPWM: the channel clock divider in bits 7:5 and
+ * the clock select in bits 4:0, as sample_motor4 writes it (its
+ * TMI8152_CDIV_4 and TMI8152_CSEL_1/_2). Select 1 halves select 0's rate.
  */
-#define TMI8152_PWR_NORM            0x00  /* Normal power mode */
-#define TMI8152_PWR_LOW             0x80  /* Low power mode */
-#define TMI8152_PWR_SPEC            0xFF  /* Special power mode */
+#define TMI8152_SPWM_CDIV_4         0x02
+#define TMI8152_SPWM_CSEL_FULL      0x00
+#define TMI8152_SPWM_CSEL_HALF      0x01
+#define TMI8152_SPWM_FULL_SPEED     430   /* spwm_full_speed's default */
 
 /*
  * Position Encoding Constants

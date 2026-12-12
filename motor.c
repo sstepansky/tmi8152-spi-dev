@@ -22,6 +22,7 @@ static const u8 ch_tgt_l[] = {TMI8152_CH1_TGT_L, TMI8152_CH2_TGT_L};
 static const u8 ch_tgt_h[] = {TMI8152_CH1_TGT_H, TMI8152_CH2_TGT_H};
 static const u8 ch_phase_l[] = {TMI8152_CH1_PHASE_L, TMI8152_CH2_PHASE_L};
 static const u8 ch_phase_h[] = {TMI8152_CH1_PHASE_H, TMI8152_CH2_PHASE_H};
+static const u8 ch_phset[] = {TMI8152_CH1_PHSET, TMI8152_CH2_PHSET};
 
 /* Speed Profile Table */
 typedef struct {
@@ -83,6 +84,8 @@ struct motor_state {
 	int speed;              /* Current speed setting */
 	u8 speed_reg_x;         /* Register value for X axis speed */
 	u8 speed_reg_y;         /* Register value for Y axis speed */
+	int speed_val_x;        /* Requested X axis speed (0..max_speed) */
+	int speed_val_y;        /* Requested Y axis speed (0..max_speed) */
 	int target_x;           /* Pending X target when move completes */
 	int target_y;           /* Pending Y target when move completes */
 	unsigned long move_deadline_jiffies; /* Runaway cutoff timestamp */
@@ -127,6 +130,35 @@ MODULE_PARM_DESC(invert_y, "Invert Y-axis direction (1=inverted, 0=normal, defau
 module_param(move_timeout_ms, int, 0644);
 MODULE_PARM_DESC(move_timeout_ms,
 	       "Maximum milliseconds a move may run before the driver forces a stop (0 disables)");
+
+/*
+ * Drive mode for moves: 2 (the default) on the speed table's clock, or 7,
+ * manual SPWM at clock divider 4, which a board opts into.
+ */
+static int drive_mode = TMI8152_MODE_POS;
+module_param(drive_mode, int, 0444);
+MODULE_PARM_DESC(drive_mode, "Drive mode for moves: 2 the speed-table mode (default), 7 manual SPWM");
+
+/* In manual SPWM, speeds from this one up run at full rate, lower at half */
+static int spwm_full_speed = TMI8152_SPWM_FULL_SPEED;
+module_param(spwm_full_speed, int, 0644);
+MODULE_PARM_DESC(spwm_full_speed, "Lowest speed at the full manual SPWM rate (default 430)");
+
+static bool drive_spwm(void)
+{
+	return drive_mode == TMI8152_MODE_SPWM;
+}
+
+/* Speed register value for a manual SPWM move at speed_value */
+static u8 spwm_speed_reg(int speed_value)
+{
+	int full = spwm_full_speed > 0 ? spwm_full_speed :
+					 TMI8152_SPWM_FULL_SPEED;
+
+	return (TMI8152_SPWM_CDIV_4 << 5) |
+	       (speed_value >= full ? TMI8152_SPWM_CSEL_FULL :
+				      TMI8152_SPWM_CSEL_HALF);
+}
 
 #define HOMING_POLL_INTERVAL_MS 100
 #define HOMING_PHASE_TIMEOUT_MS 60000
@@ -352,6 +384,8 @@ static void motor_move_steps(int x_steps, int y_steps)
 	unsigned int encoded_value;
 	u8 target_low, target_high;
 	u8 direction;
+	u8 mode;
+	u8 speed;
 	bool movement = false;
 	long pending;
 
@@ -424,14 +458,19 @@ static void motor_move_steps(int x_steps, int y_steps)
 
 		/* Execute movement sequence */
 		mutex_lock(&tmi8152_spi_lock);
-		tmi8152_spi_write(ch_ctrl[motor.x_ch] | 0x80, TMI8152_MODE_POS);
+		mode = drive_spwm() ? TMI8152_MODE_SPWM : TMI8152_MODE_POS;
+		speed = drive_spwm() ? spwm_speed_reg(motor.speed_val_x) :
+				       motor.speed_reg_x;
+		tmi8152_spi_write(ch_ctrl[motor.x_ch] | 0x80, mode);
 		tmi8152_spi_write(ch_dir[motor.x_ch] | 0x80, direction);
-		tmi8152_spi_write(ch_speed[motor.x_ch] | 0x80, motor.speed_reg_x);
-		tmi8152_spi_write(ch_ctrl[motor.x_ch] | 0x80, TMI8152_MODE_POS);
+		tmi8152_spi_write(ch_speed[motor.x_ch] | 0x80, speed);
+		tmi8152_spi_write(ch_ctrl[motor.x_ch] | 0x80, mode);
 		tmi8152_spi_write(ch_tgt_l[motor.x_ch] | 0x80, target_low);
 		tmi8152_spi_write(ch_tgt_h[motor.x_ch] | 0x80, target_high);
+		if (drive_spwm())
+			tmi8152_spi_write(ch_phset[motor.x_ch] | 0x80, 0x00);
 		tmi8152_spi_write(ch_ctrl[motor.x_ch] | 0x80,
-				  TMI8152_MODE_POS | TMI8152_START);
+				  mode | TMI8152_START);
 		mutex_unlock(&tmi8152_spi_lock);
 	}
 
@@ -459,14 +498,19 @@ static void motor_move_steps(int x_steps, int y_steps)
 
 		/* Execute movement sequence */
 		mutex_lock(&tmi8152_spi_lock);
-		tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80, TMI8152_MODE_POS);
+		mode = drive_spwm() ? TMI8152_MODE_SPWM : TMI8152_MODE_POS;
+		speed = drive_spwm() ? spwm_speed_reg(motor.speed_val_y) :
+				       motor.speed_reg_y;
+		tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80, mode);
 		tmi8152_spi_write(ch_dir[motor.y_ch] | 0x80, direction);
-		tmi8152_spi_write(ch_speed[motor.y_ch] | 0x80, motor.speed_reg_y);
-		tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80, TMI8152_MODE_POS);
+		tmi8152_spi_write(ch_speed[motor.y_ch] | 0x80, speed);
+		tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80, mode);
 		tmi8152_spi_write(ch_tgt_l[motor.y_ch] | 0x80, target_low);
 		tmi8152_spi_write(ch_tgt_h[motor.y_ch] | 0x80, target_high);
+		if (drive_spwm())
+			tmi8152_spi_write(ch_phset[motor.y_ch] | 0x80, 0x00);
 		tmi8152_spi_write(ch_ctrl[motor.y_ch] | 0x80,
-				  TMI8152_MODE_POS | TMI8152_START);
+				  mode | TMI8152_START);
 		mutex_unlock(&tmi8152_spi_lock);
 	}
 
@@ -760,6 +804,8 @@ static long motor_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			reg = speed_value_to_reg(speed_value);
 			motor.speed_reg_x = reg;
 			motor.speed_reg_y = reg;
+			motor.speed_val_x = speed_value;
+			motor.speed_val_y = speed_value;
 			motor.speed = reg;
 
 			pr_debug("MOTOR_SPEED: input=%d, register=0x%02x\n",
@@ -788,6 +834,8 @@ static long motor_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 
 			motor.speed_reg_x = reg_x;
 			motor.speed_reg_y = reg_y;
+			motor.speed_val_x = clamped_x;
+			motor.speed_val_y = clamped_y;
 			motor.speed = max_t(int, reg_x, reg_y);
 
 			pr_debug("MOTOR_SPEED_AXIS: input_x=%d (reg=0x%02x), input_y=%d (reg=0x%02x)\n",
@@ -855,6 +903,13 @@ static int __init motor_init(void)
 		pr_err("x_channel and y_channel must be different (both set to %d)\n", x_channel);
 		return -EINVAL;
 	}
+	if (drive_mode != TMI8152_MODE_POS && drive_mode != TMI8152_MODE_SPWM) {
+		pr_warn("Invalid drive_mode=%d (must be 2 or 7), using 2\n",
+			drive_mode);
+		drive_mode = TMI8152_MODE_POS;
+	}
+	if (drive_spwm())
+		pr_info("Moves in manual SPWM (drive_mode=7)\n");
 
 	/* Initialize motor state */
 	memset(&motor, 0, sizeof(motor));
@@ -881,6 +936,8 @@ static int __init motor_init(void)
 		motor.speed = base + (multiplier * 32);
 		motor.speed_reg_x = motor.speed;
 		motor.speed_reg_y = motor.speed;
+		motor.speed_val_x = speed_95pct;
+		motor.speed_val_y = speed_95pct;
 
 		pr_debug("Default speed: 95%% (%d/%d) -> index=%d, register=0x%02x\n",
 			speed_95pct, max_speed, index, motor.speed);
